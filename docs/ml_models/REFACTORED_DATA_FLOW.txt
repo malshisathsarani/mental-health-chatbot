@@ -1,0 +1,779 @@
+╔══════════════════════════════════════════════════════════════════════════════════════╗
+║              REFACTORED ML PIPELINE DATA FLOW - VERSION 2.0                          ║
+║           AI-Powered Mental Health Crisis Detection Chatbot                          ║
+╚══════════════════════════════════════════════════════════════════════════════════════╝
+
+════════════════════════════════════════════════════════════════════════════════════════
+  ARCHITECTURE COMPARISON
+════════════════════════════════════════════════════════════════════════════════════════
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  OLD ARCHITECTURE (Before Refactoring)                                               │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+    ChatService
+         │
+         ├──→ TextEmotionModel.predict()          ❌ Direct model call
+         ├──→ CrisisDetectionModel.predict()      ❌ Direct model call
+         └──→ BiasDetectionModel.predict()        ❌ Direct model call
+         │
+         └──→ Manually aggregate results          ❌ Logic in service layer
+
+    PROBLEMS:
+    - Service layer has ML logic (violates separation of concerns)
+    - Hard to add/remove models
+    - No centralized configuration
+    - Difficult to test
+    - No model versioning
+    - Cannot easily swap models
+
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  NEW ARCHITECTURE (After Refactoring)                                                │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+    ChatService
+         │
+         └──→ MLPipelineManager.process_text()    ✅ Single entry point
+                   │
+                   ├──→ InferenceRouter           ✅ Smart routing
+                   ├──→ ModelRegistry             ✅ Centralized models
+                   ├──→ ExecutionStrategy         ✅ Parallel execution
+                   └──→ ResultAggregator          ✅ Clean aggregation
+
+    BENEFITS:
+    - Clean separation of concerns
+    - Easy to extend (plugin architecture)
+    - Centralized configuration
+    - Easy to test (mock MLPipelineManager)
+    - Model versioning support
+    - Easy model swapping (A/B testing)
+
+════════════════════════════════════════════════════════════════════════════════════════
+  1. TEXT MESSAGE PROCESSING (REFACTORED)
+════════════════════════════════════════════════════════════════════════════════════════
+
+USER: "I feel hopeless and don't want to live anymore"
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 1: Service Layer Entry                                                         │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[ChatService.process_message(text, user_id)]
+        │
+        ├─ Save message to database
+        │
+        └─ Call ML Pipeline Manager
+                ↓
+        await ml_pipeline_manager.process_text(
+            text="I feel hopeless and don't want to live anymore",
+            context={
+                "user_id": 123,
+                "conversation_history": [...],
+                "user_metadata": {...}
+            }
+        )
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 2: ML Pipeline Manager (Orchestrator)                                          │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[MLPipelineManager.process_text()]
+        │
+        ├─ Load pipeline configuration
+        │  (from: ml/pipeline_configs/text_pipeline_config.yaml)
+        │
+        ├─ Prepare input data
+        │  {
+        │      "text": "I feel hopeless...",
+        │      "context": {...},
+        │      "timestamp": "2026-06-02T10:30:00Z"
+        │  }
+        │
+        └─ Route to InferenceRouter
+                ↓
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 3: Inference Router (Route Selection)                                          │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[InferenceRouter.route(input_data)]
+        │
+        ├─ Analyze input type: TEXT ONLY
+        │
+        ├─ Select models for text pipeline:
+        │  ✓ text_emotion_v1        (Text emotion classification)
+        │  ✓ crisis_detection_v1    (Crisis risk scoring)
+        │  ✓ bias_detector_v1       (Bias detection)
+        │
+        └─ Return model IDs: ["text_emotion_v1", "crisis_detection_v1", "bias_detector_v1"]
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 4: Model Registry (Lazy Loading)                                               │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[ModelRegistry.get_model("text_emotion_v1")]
+        │
+        ├─ Check if model already loaded in memory
+        │  └─ IF NOT LOADED:
+        │      ├─ Load model weights from disk
+        │      ├─ Initialize model
+        │      └─ Cache in memory
+        │
+        └─ Return model instance
+
+[ModelRegistry.get_model("crisis_detection_v1")]
+        └─ (Same lazy loading process)
+
+[ModelRegistry.get_model("bias_detector_v1")]
+        └─ (Same lazy loading process)
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 5: Execution Strategy (Parallel Execution)                                     │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[ExecutionStrategy.execute(models, input_data)]
+        │
+        ├─ Strategy: PARALLEL (all models run simultaneously)
+        │
+        └─ Execute async tasks:
+
+                ┌────────────────────────────────────────────────────┐
+                │  PARALLEL EXECUTION (asyncio.gather)               │
+                └────────────────────────────────────────────────────┘
+
+                ┌─────────────────────┐
+                │ TextEmotionModel    │
+                │   .predict(text)    │
+                └──────────┬──────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Preprocess text:                    │
+                │  - Tokenization                     │
+                │  - Cleaning                         │
+                │  - Vectorization                    │
+                └──────────┬──────────────────────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Model Inference                     │
+                │  - BERT / DistilBERT                │
+                │  - Emotion classification           │
+                └──────────┬──────────────────────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Result:                             │
+                │  {                                  │
+                │    "emotion": "sadness",            │
+                │    "confidence": 0.92,              │
+                │    "probabilities": {               │
+                │      "sadness": 0.92,               │
+                │      "fear": 0.05,                  │
+                │      "anger": 0.02,                 │
+                │      "neutral": 0.01                │
+                │    }                                │
+                │  }                                  │
+                └─────────────────────────────────────┘
+
+                ┌─────────────────────┐
+                │ CrisisDetectionModel│
+                │   .predict(text)    │
+                └──────────┬──────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Keyword Detection:                  │
+                │  - "hopeless" ✓                     │
+                │  - "don't want to live" ✓           │
+                │  - Suicidal ideation keywords ✓     │
+                └──────────┬──────────────────────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Pattern Analysis:                   │
+                │  - Sentence structure               │
+                │  - Negation patterns                │
+                │  - Severity indicators              │
+                └──────────┬──────────────────────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Risk Scoring:                       │
+                │  - Keyword score: 40                │
+                │  - Pattern score: 35                │
+                │  - Context score: 20                │
+                │  - TOTAL: 95/100                    │
+                └──────────┬──────────────────────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Result:                             │
+                │  {                                  │
+                │    "risk_score": 95,                │
+                │    "risk_level": "critical",        │
+                │    "keywords": ["hopeless",         │
+                │                 "don't want to..."],│
+                │    "immediate_action": true         │
+                │  }                                  │
+                └─────────────────────────────────────┘
+
+                ┌─────────────────────┐
+                │ BiasDetectionModel  │
+                │   .predict(text)    │
+                └──────────┬──────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Analyze for Bias:                   │
+                │  - Gender bias: None detected       │
+                │  - Age bias: None detected          │
+                │  - Cultural bias: None detected     │
+                │  - Language bias: None detected     │
+                └──────────┬──────────────────────────┘
+                           ↓
+                ┌─────────────────────────────────────┐
+                │ Result:                             │
+                │  {                                  │
+                │    "bias_detected": false,          │
+                │    "bias_types": [],                │
+                │    "confidence": 0.95               │
+                │  }                                  │
+                └─────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 6: Result Aggregator (Combine Outputs)                                         │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[ResultAggregator.aggregate(model_results)]
+        │
+        ├─ Collect all model results:
+        │  {
+        │    "text_emotion_v1": {emotion: "sadness", confidence: 0.92},
+        │    "crisis_detection_v1": {risk_score: 95, level: "critical"},
+        │    "bias_detector_v1": {bias_detected: false}
+        │  }
+        │
+        ├─ Apply aggregation logic:
+        │  - Primary emotion: sadness (highest confidence)
+        │  - Crisis level: CRITICAL (score >= 90)
+        │  - Trigger emergency protocol: YES
+        │
+        ├─ Generate recommendations:
+        │  ✓ Immediate crisis intervention
+        │  ✓ Contact emergency services
+        │  ✓ Alert emergency contacts
+        │  ✓ Provide crisis helplines
+        │  ✓ Show breathing exercises
+        │
+        └─ Build unified response:
+                ↓
+        ┌─────────────────────────────────────────────────────────┐
+        │  MLResponse:                                            │
+        │  {                                                      │
+        │    "emotion": "sadness",                                │
+        │    "emotion_confidence": 0.92,                          │
+        │    "crisis_level": "critical",                          │
+        │    "crisis_score": 95,                                  │
+        │    "bias_detected": false,                              │
+        │    "immediate_action_required": true,                   │
+        │    "recommendations": [                                 │
+        │      "contact_emergency_services",                      │
+        │      "alert_emergency_contacts",                        │
+        │      "show_crisis_helplines",                           │
+        │      "breathing_exercises"                              │
+        │    ],                                                   │
+        │    "support_resources": [                               │
+        │      {                                                  │
+        │        "name": "National Suicide Prevention Lifeline",  │
+        │        "phone": "988",                                  │
+        │        "available": "24/7"                              │
+        │      },                                                 │
+        │      {                                                  │
+        │        "name": "Crisis Text Line",                      │
+        │        "text": "HELLO to 741741"                        │
+        │      }                                                  │
+        │    ],                                                   │
+        │    "metadata": {                                        │
+        │      "models_used": ["text_emotion_v1",                 │
+        │                      "crisis_detection_v1",             │
+        │                      "bias_detector_v1"],               │
+        │      "execution_time_ms": 245,                          │
+        │      "timestamp": "2026-06-02T10:30:00.500Z"            │
+        │    }                                                    │
+        │  }                                                      │
+        └─────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 7: Return to Service Layer                                                     │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[ChatService receives MLResponse]
+        │
+        ├─ Log crisis event to database
+        │  └─ INSERT INTO crisis_logs (user_id, risk_score, ...)
+        │
+        ├─ Trigger CrisisService
+        │  └─ CrisisService.handle_crisis(user_id, crisis_data)
+        │      ├─ Send alert to emergency contacts
+        │      ├─ Trigger push notification
+        │      └─ Log intervention
+        │
+        ├─ Build chatbot response
+        │  {
+        │    "message": "I hear you're going through a very difficult time right now...",
+        │    "show_crisis_banner": true,
+        │    "crisis_resources": [...],
+        │    "breathing_exercise": {...}
+        │  }
+        │
+        └─ Return response to Flutter app
+
+════════════════════════════════════════════════════════════════════════════════════════
+  2. VOICE ANALYSIS (MULTIMODAL) - REFACTORED
+════════════════════════════════════════════════════════════════════════════════════════
+
+USER: Records audio saying "I feel anxious" (with shaky voice)
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 1: Service Layer Entry                                                         │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[VoiceService.analyze_voice(audio_file, user_id)]
+        │
+        ├─ Save audio file to uploads/audio/
+        ├─ Extract audio features (MFCCs, spectrograms)
+        ├─ Transcribe audio to text (speech-to-text)
+        │
+        └─ Call ML Pipeline Manager (MULTIMODAL)
+                ↓
+        await ml_pipeline_manager.process_multimodal(
+            text="I feel anxious",
+            audio_features=audio_features_array,
+            context={...}
+        )
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 2: ML Pipeline Manager                                                         │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[MLPipelineManager.process_multimodal()]
+        │
+        ├─ Detect input type: MULTIMODAL (text + audio)
+        ├─ Load multimodal pipeline config
+        └─ Route to MultimodalRouter
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 3: Multimodal Inference Router                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[MultimodalRouter.route(input_data)]
+        │
+        └─ Select models:
+           ✓ text_emotion_v1           (Process transcription)
+           ✓ speech_emotion_v1         (Process audio features)
+           ✓ multimodal_fusion_v1      (Combine text + audio)
+           ✓ crisis_detection_v1       (Risk assessment)
+           ✓ bias_detector_v1          (Bias check)
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 4: Execution Strategy (HYBRID)                                                 │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[ExecutionStrategy.execute(models, input_data)]
+        │
+        └─ Strategy: HYBRID
+           - PARALLEL: text_emotion || speech_emotion
+           - SEQUENTIAL: fusion → crisis_detection
+
+                ┌────────────────────────────────────────┐
+                │  PHASE 1: PARALLEL EXECUTION           │
+                └────────────────────────────────────────┘
+
+                ┌─────────────────────┐   ┌─────────────────────┐
+                │ TextEmotionModel    │   │ SpeechEmotionModel  │
+                │ .predict(text)      │   │ .predict(audio)     │
+                └──────────┬──────────┘   └──────────┬──────────┘
+                           │                         │
+                           ↓                         ↓
+                    ┌─────────────┐          ┌─────────────┐
+                    │ Result:     │          │ Result:     │
+                    │ emotion:    │          │ emotion:    │
+                    │ "anxiety"   │          │ "fear"      │
+                    │ conf: 0.85  │          │ conf: 0.92  │
+                    └─────────────┘          └─────────────┘
+                           │                         │
+                           └────────────┬────────────┘
+                                        │
+                                        ↓
+                ┌────────────────────────────────────────┐
+                │  PHASE 2: FUSION (SEQUENTIAL)          │
+                └────────────────────────────────────────┘
+
+                    [MultimodalFusion.fuse(text_result, audio_result)]
+                                        │
+                    ┌───────────────────┴───────────────────┐
+                    │ Fusion Strategy: LATE FUSION          │
+                    │ (Decision-level combination)          │
+                    └───────────────────┬───────────────────┘
+                                        │
+                    ┌───────────────────┴───────────────────┐
+                    │ Weighted Average:                     │
+                    │  - Text: "anxiety" (conf: 0.85)       │
+                    │  - Audio: "fear" (conf: 0.92)         │
+                    │                                       │
+                    │ Since audio confidence > text:        │
+                    │  - Audio weight: 0.6                  │
+                    │  - Text weight: 0.4                   │
+                    │                                       │
+                    │ Final emotion: "fear" (anxiety-like)  │
+                    │ Final confidence: 0.89                │
+                    └───────────────────┬───────────────────┘
+                                        │
+                                        ↓
+                                ┌─────────────┐
+                                │ Result:     │
+                                │ emotion:    │
+                                │ "fear"      │
+                                │ conf: 0.89  │
+                                └──────┬──────┘
+                                       │
+                                       ↓
+                ┌────────────────────────────────────────┐
+                │  PHASE 3: CRISIS DETECTION             │
+                └────────────────────────────────────────┘
+
+                    [CrisisDetectionModel.predict(fused_result)]
+                                        │
+                    ┌───────────────────┴───────────────────┐
+                    │ Input:                                │
+                    │  - Text: "I feel anxious"             │
+                    │  - Emotion: "fear" (0.89)             │
+                    │  - Audio indicators: shaky voice      │
+                    └───────────────────┬───────────────────┘
+                                        │
+                                        ↓
+                    ┌───────────────────────────────────────┐
+                    │ Risk Assessment:                      │
+                    │  - Keyword severity: LOW (15 pts)     │
+                    │  - Emotion severity: MEDIUM (25 pts)  │
+                    │  - Voice indicators: MEDIUM (20 pts)  │
+                    │  - TOTAL: 60/100                      │
+                    └───────────────────┬───────────────────┘
+                                        │
+                                        ↓
+                                ┌─────────────┐
+                                │ Result:     │
+                                │ risk_score: │
+                                │ 60          │
+                                │ level:      │
+                                │ "medium"    │
+                                └─────────────┘
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 5: Result Aggregator                                                           │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[ResultAggregator.aggregate(all_results)]
+        │
+        └─ Combine:
+           - Text emotion: "anxiety" (0.85)
+           - Speech emotion: "fear" (0.92)
+           - Fused emotion: "fear" (0.89)
+           - Crisis: "medium" (60)
+           - Bias: None detected
+                ↓
+        ┌─────────────────────────────────────────────────────────┐
+        │  MLResponse (Multimodal):                               │
+        │  {                                                      │
+        │    "emotion": "fear",                                   │
+        │    "emotion_confidence": 0.89,                          │
+        │    "text_emotion": "anxiety",                           │
+        │    "speech_emotion": "fear",                            │
+        │    "crisis_level": "medium",                            │
+        │    "crisis_score": 60,                                  │
+        │    "immediate_action_required": false,                  │
+        │    "recommendations": [                                 │
+        │      "breathing_exercises",                             │
+        │      "grounding_techniques",                            │
+        │      "check_in_later"                                   │
+        │    ],                                                   │
+        │    "metadata": {                                        │
+        │      "modality": "multimodal",                          │
+        │      "fusion_strategy": "late_fusion",                  │
+        │      "models_used": ["text_emotion_v1",                 │
+        │                      "speech_emotion_v1",               │
+        │                      "multimodal_fusion_v1",            │
+        │                      "crisis_detection_v1"]             │
+        │    }                                                    │
+        │  }                                                      │
+        └─────────────────────────────────────────────────────────┘
+
+════════════════════════════════════════════════════════════════════════════════════════
+  3. MODEL REGISTRY - LAZY LOADING FLOW
+════════════════════════════════════════════════════════════════════════════════════════
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  STARTUP (Application Initialization)                                                │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[FastAPI Application Startup]
+        │
+        └─ Initialize ModelRegistry (Singleton)
+                │
+                ├─ Register all models (WITHOUT loading them)
+                │
+                ├─ registry.register_model(
+                │      id="text_emotion_v1",
+                │      model_class=TextEmotionModel,
+                │      config={"model_path": "ml/pretrained_models/text_emotion.pkl"}
+                │  )
+                │
+                ├─ registry.register_model(
+                │      id="speech_emotion_v1",
+                │      model_class=SpeechEmotionModel,
+                │      config={"model_path": "ml/pretrained_models/speech_emotion.h5"}
+                │  )
+                │
+                └─ ... (register all models)
+
+        STATUS: Models registered, but NOT loaded into memory yet
+        Memory usage: LOW
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  FIRST REQUEST (Model Loading)                                                       │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[MLPipelineManager requests model]
+        │
+        └─ model = registry.get_model("text_emotion_v1")
+                │
+                ├─ Check if model in memory cache
+                │  └─ NOT FOUND
+                │
+                ├─ Lazy load model:
+                │  ├─ Get model_class and config from registry
+                │  ├─ Instantiate model: model = TextEmotionModel(config)
+                │  ├─ Load weights: model.load()
+                │  ├─ Cache in memory: _cache["text_emotion_v1"] = model
+                │  └─ Return model
+                │
+                └─ Return loaded model instance
+
+        TIME: ~2-5 seconds (first load)
+        Memory usage: INCREASED (model now in RAM)
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  SUBSEQUENT REQUESTS (From Cache)                                                    │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[MLPipelineManager requests same model again]
+        │
+        └─ model = registry.get_model("text_emotion_v1")
+                │
+                ├─ Check if model in memory cache
+                │  └─ FOUND ✓
+                │
+                └─ Return cached model (no loading)
+
+        TIME: ~1 millisecond (instant)
+        Memory usage: SAME (model already in RAM)
+
+════════════════════════════════════════════════════════════════════════════════════════
+  4. FUTURE RAG PIPELINE FLOW (DESIGN ONLY - NOT IMPLEMENTED)
+════════════════════════════════════════════════════════════════════════════════════════
+
+USER: "What coping strategies can I use for anxiety?"
+
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│  RAG-Enhanced Pipeline (Future Implementation)                                       │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+
+[MLPipelineManager.process_text(text, enable_rag=True)]
+        │
+        ├─ Detect query type: FACTUAL QUESTION
+        │  └─ Enable RAG pipeline
+        │
+        └─ Route to RAG pipeline
+                ↓
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 1: Embedding Generation                                                       │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+[EmbeddingModel.encode(query)]
+        │
+        └─ Convert query to vector
+           "What coping strategies..." → [0.12, 0.45, -0.23, ..., 0.67]
+                                         (384-dimensional vector)
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 2: Vector Store Retrieval                                                     │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+[VectorStore.search(query_vector, top_k=5)]
+        │
+        ├─ Search FAISS index for similar documents
+        │
+        └─ Return top-5 relevant documents:
+           1. "Breathing exercises for anxiety relief" (similarity: 0.92)
+           2. "Grounding techniques: 5-4-3-2-1 method" (similarity: 0.89)
+           3. "Progressive muscle relaxation guide" (similarity: 0.85)
+           4. "Cognitive reframing for anxious thoughts" (similarity: 0.82)
+           5. "Mindfulness meditation basics" (similarity: 0.78)
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 3: Context Building                                                           │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+[ContextBuilder.build(retrieved_docs)]
+        │
+        └─ Combine retrieved documents into context:
+           """
+           CONTEXT:
+           1. Breathing exercises help reduce anxiety by activating...
+           2. Grounding technique: Focus on 5 things you see, 4 things...
+           3. Progressive muscle relaxation involves tensing and...
+           """
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 4: Prompt Construction                                                        │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+[PromptBuilder.build(query, context)]
+        │
+        └─ Generate prompt:
+           """
+           You are a mental health support assistant.
+
+           CONTEXT (from knowledge base):
+           {context}
+
+           USER QUESTION:
+           "What coping strategies can I use for anxiety?"
+
+           INSTRUCTIONS:
+           - Provide evidence-based strategies
+           - Be empathetic and supportive
+           - Reference the context provided
+           - Offer 3-5 specific techniques
+           """
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 5: LLM Generation                                                             │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+[LLM.generate(prompt)]
+        │
+        └─ Generate response using RAG context:
+           """
+           Here are some evidence-based coping strategies for anxiety:
+
+           1. **Breathing Exercises**: Try the 4-7-8 technique...
+           2. **Grounding Technique**: Use the 5-4-3-2-1 method...
+           3. **Progressive Muscle Relaxation**: Tense and release...
+           4. **Cognitive Reframing**: Challenge anxious thoughts...
+           5. **Mindfulness Meditation**: Focus on the present moment...
+
+           Would you like me to guide you through any of these?
+           """
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  STEP 6: Post-processing                                                            │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+[ResponseBuilder.build(llm_output)]
+        │
+        └─ Add metadata and structure:
+           {
+             "message": "...",
+             "sources": [
+               {"title": "Breathing exercises...", "source": "knowledge_base"},
+               {"title": "Grounding techniques...", "source": "knowledge_base"}
+             ],
+             "suggested_actions": [
+               "start_breathing_exercise",
+               "learn_grounding_technique"
+             ]
+           }
+
+════════════════════════════════════════════════════════════════════════════════════════
+  5. PERFORMANCE COMPARISON
+════════════════════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  OLD ARCHITECTURE (Sequential)                                                      │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+TextEmotionModel.predict()       →  200ms
+CrisisDetectionModel.predict()   →  150ms
+BiasDetectionModel.predict()     →  100ms
+                                     ------
+TOTAL TIME:                          450ms
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  NEW ARCHITECTURE (Parallel)                                                        │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+TextEmotionModel.predict()       ┐
+CrisisDetectionModel.predict()   ├── Parallel execution
+BiasDetectionModel.predict()     ┘
+                                     ↓
+TOTAL TIME:                          ~220ms (max of all)
+
+PERFORMANCE GAIN: ~50% faster
+
+════════════════════════════════════════════════════════════════════════════════════════
+  6. ERROR HANDLING & FALLBACKS
+════════════════════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│  Model Failure Handling                                                             │
+└─────────────────────────────────────────────────────────────────────────────────────┘
+
+[MLPipelineManager.process_text(text)]
+        │
+        └─ Try to execute pipeline
+           │
+           ├─ TextEmotionModel fails (timeout / error)
+           │  └─ FALLBACK: Use rule-based sentiment classifier
+           │
+           ├─ CrisisDetectionModel succeeds
+           │
+           └─ Return partial results with warning:
+              {
+                "emotion": "neutral" (fallback),
+                "crisis_score": 25,
+                "warnings": ["text_emotion_model_failed"],
+                "fallback_used": true
+              }
+
+════════════════════════════════════════════════════════════════════════════════════════
+  SUMMARY OF IMPROVEMENTS
+════════════════════════════════════════════════════════════════════════════════════════
+
+✅ Clean Separation of Concerns:
+   - Service layer focuses on business logic
+   - ML logic isolated in pipeline manager
+
+✅ Scalability:
+   - Easy to add new models (register in registry)
+   - Parallel execution for performance
+   - Microservices-ready (each model can be separate service)
+
+✅ Maintainability:
+   - Centralized configuration (YAML files)
+   - Consistent model interface (BaseModel)
+   - Easy to test (mock components)
+
+✅ Extensibility:
+   - RAG-ready architecture
+   - Plugin-style model registration
+   - Support for future models (transformers, LLMs)
+
+✅ Performance:
+   - Lazy loading (memory efficient)
+   - Parallel execution (~50% faster)
+   - Model caching
+
+✅ Research-Grade:
+   - Version control for models
+   - A/B testing support (swap models easily)
+   - Reproducible experiments (config-driven)
+
+════════════════════════════════════════════════════════════════════════════════════════
+END OF REFACTORED DATA FLOW DOCUMENTATION
+════════════════════════════════════════════════════════════════════════════════════════

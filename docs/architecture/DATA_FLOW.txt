@@ -1,0 +1,323 @@
+╔══════════════════════════════════════════════════════════════════════════════════════╗
+║           AI-POWERED MENTAL HEALTH CRISIS DETECTION CHATBOT - DATA FLOW             ║
+╚══════════════════════════════════════════════════════════════════════════════════════╝
+
+════════════════════════════════════════════════════════════════════════════════════════
+  1. AUTHENTICATION FLOW
+════════════════════════════════════════════════════════════════════════════════════════
+
+[Flutter UI] → [AuthController] → [AuthUseCase] → [AuthRepository (Interface)]
+                                                           ↓
+                                                  [AuthRepositoryImpl]
+                                                           ↓
+                                                  [RemoteDataSource]
+                                                           ↓
+                                                  [HTTP Client]
+                                                           ↓
+                                        ┌──────────────────┴──────────────────┐
+                                        ↓                                     ↓
+                                [FastAPI Route]                     [FastAPI Route]
+                                 /auth/login                        /auth/register
+                                        ↓                                     ↓
+                                [AuthController]                   [AuthController]
+                                        ↓                                     ↓
+                                [AuthService]                      [AuthService]
+                                        ↓                                     ↓
+                                [UserRepository]                   [UserRepository]
+                                        ↓                                     ↓
+                                [SQLAlchemy ORM]                   [SQLAlchemy ORM]
+                                        ↓                                     ↓
+                                [MySQL Database: users table]
+
+Response ← [JWT Token + User Data] ← [Service Layer] ← [Repository] ← [Database]
+
+════════════════════════════════════════════════════════════════════════════════════════
+  2. TEXT CHAT FLOW (WITH EMOTION DETECTION)
+════════════════════════════════════════════════════════════════════════════════════════
+
+[Flutter Chat UI] → [ChatController] → [SendMessageUseCase] → [ChatRepository (Interface)]
+                                                                        ↓
+                                                               [ChatRepositoryImpl]
+                                                                        ↓
+                                                               [RemoteDataSource]
+                                                                        ↓
+                                                        [POST /api/chat/send-message]
+                                                                        ↓
+                                                                [ChatController]
+                                                                        ↓
+                                                                 [ChatService]
+                                                                        ↓
+                                    ┌───────────────────────────────────┼─────────────────────┐
+                                    ↓                                   ↓                     ↓
+                            [ChatRepository]                  [MLIntegrationService]   [CrisisService]
+                          (Save to Database)                            ↓                     ↓
+                                    ↓                           [TextEmotionModel]    [CrisisDetection]
+                            [chat_messages]                             ↓                     ↓
+                                                              ┌─────────┴────────┐    [Calculate Risk]
+                                                              ↓                  ↓           ↓
+                                                    [Emotion Labels]    [Confidence]   [Risk Score]
+                                                              ↓                  ↓           ↓
+                                                              └──────────┬───────┘           │
+                                                                         ↓                   │
+                                                                  [BiasDetection]            │
+                                                                         ↓                   │
+                                                              [Analyze for Bias]             │
+                                                                         ↓                   │
+                                    ┌────────────────────────────────────┴───────────────────┘
+                                    ↓
+                            [Aggregate Response]
+                    {message, emotion, crisis_level, support_resources}
+                                    ↓
+                        [Return to ChatService]
+                                    ↓
+                            [Save Analysis Results]
+                                    ↓
+                    [Response → Flutter via ChatRepositoryImpl]
+                                    ↓
+                        [Update UI with Response + Emotion Indicators]
+
+════════════════════════════════════════════════════════════════════════════════════════
+  3. VOICE ANALYSIS FLOW (SPEECH EMOTION RECOGNITION)
+════════════════════════════════════════════════════════════════════════════════════════
+
+[Flutter Voice UI] → [Record Audio] → [VoiceAnalysisController] → [AnalyzeVoiceUseCase]
+                                                                              ↓
+                                                                 [VoiceRepository (Interface)]
+                                                                              ↓
+                                                                 [VoiceRepositoryImpl]
+                                                                              ↓
+                                                                 [RemoteDataSource]
+                                                                              ↓
+                                                         [POST /api/voice/analyze (multipart)]
+                                                                              ↓
+                                                                    [VoiceController]
+                                                                              ↓
+                                                                      [VoiceService]
+                                                                              ↓
+                                            ┌─────────────────────────────────┼───────────────┐
+                                            ↓                                 ↓               ↓
+                                    [Save Audio File]                [MLIntegrationService]  [CrisisService]
+                                            ↓                                 ↓                     ↓
+                                    [uploads/audio/]                [SpeechEmotionModel]    [Analyze Urgency]
+                                            ↓                                 ↓                     ↓
+                                    [voice_records table]          [Preprocess Audio]       [Risk Assessment]
+                                                                              ↓
+                                                                    [Extract Features]
+                                                                    (MFCCs, Spectrograms)
+                                                                              ↓
+                                                                    [Model Prediction]
+                                                                              ↓
+                                                              {emotion, confidence, audio_features}
+                                                                              ↓
+                                                                      [BiasDetection]
+                                                                              ↓
+                                                                  [Check for Model Bias]
+                                                                              ↓
+                                                              [Aggregate Voice Analysis Result]
+                                                                              ↓
+                                                              [Return to VoiceService]
+                                                                              ↓
+                                                          [Save to Database + Update Records]
+                                                                              ↓
+                                                      [Response → Flutter via VoiceRepositoryImpl]
+                                                                              ↓
+                                                          [Display Emotion + Visual Feedback]
+
+════════════════════════════════════════════════════════════════════════════════════════
+  4. CRISIS DETECTION & ALERT FLOW
+════════════════════════════════════════════════════════════════════════════════════════
+
+[Any Input (Text/Voice)] → [MLIntegrationService] → [CrisisDetectionModel]
+                                                              ↓
+                                                    [Analyze Input Patterns]
+                                                    - Suicidal keywords
+                                                    - High distress emotions
+                                                    - Escalation patterns
+                                                              ↓
+                                                      [Calculate Risk Score]
+                                                       (0-100 scale)
+                                                              ↓
+                                            ┌─────────────────┴─────────────────┐
+                                            ↓                                   ↓
+                                    [Score < 50]                         [Score >= 50]
+                                    Low/Medium Risk                    High/Critical Risk
+                                            ↓                                   ↓
+                                [Return Normal Response]                [CrisisService]
+                                                                                ↓
+                                                                    [Log Crisis Event]
+                                                                                ↓
+                                                                    [crisis_logs table]
+                                                                                ↓
+                                                                    [NotificationService]
+                                                                                ↓
+                                                ┌───────────────────────────────┼──────────────────┐
+                                                ↓                               ↓                  ↓
+                                        [Alert User]                  [Notify Emergency]    [Provide Resources]
+                                    (In-app + Push)                     Contacts                   ↓
+                                                ↓                               ↓           [Hotlines, Helplines]
+                                        [Flutter UI]                   [SMS/Email/Call]      [Coping Strategies]
+                                                ↓                                                   ↓
+                                    [Crisis Support Screen]                            [Display in Chat]
+                                    - Helpline numbers
+                                    - Breathing exercises
+                                    - Emergency contacts
+
+════════════════════════════════════════════════════════════════════════════════════════
+  5. BIAS DETECTION & FEEDBACK LOOP
+════════════════════════════════════════════════════════════════════════════════════════
+
+[ML Model Predictions] → [BiasDetectionModule]
+                                    ↓
+                    [Analyze Predictions for Bias]
+                    - Gender bias
+                    - Age bias
+                    - Cultural bias
+                    - Language bias
+                                    ↓
+                    ┌───────────────┴──────────────┐
+                    ↓                              ↓
+            [No Bias Detected]              [Bias Detected]
+                    ↓                              ↓
+            [Proceed Normally]              [Log Bias Event]
+                                                   ↓
+                                        [feedback table]
+                                                   ↓
+                                        [Generate Alert]
+                                                   ↓
+                                        [Queue for Retraining]
+                                                   ↓
+                                [Human Review (Optional)]
+                                                   ↓
+                                [Update Training Dataset]
+                                                   ↓
+                                [Retrain Model (Periodic)]
+
+════════════════════════════════════════════════════════════════════════════════════════
+  6. DATABASE INTERACTION PATTERN (REPOSITORY PATTERN)
+════════════════════════════════════════════════════════════════════════════════════════
+
+[Service Layer] → [Repository Interface] → [Repository Implementation]
+                                                        ↓
+                                            [SQLAlchemy Session]
+                                                        ↓
+                                            [Execute Query/Command]
+                                                        ↓
+                                                [MySQL Database]
+                                                        ↓
+                                            [Return Result/Model]
+                                                        ↓
+                                            [Map to Pydantic Schema]
+                                                        ↓
+                                            [Return to Service Layer]
+
+EXAMPLE:
+    ChatService.send_message()
+            ↓
+    chat_repository.create_message(message_data)
+            ↓
+    ChatRepositoryImpl.create_message()
+            ↓
+    session.add(ChatMessage(**message_data))
+    session.commit()
+            ↓
+    return ChatMessageSchema.from_orm(db_message)
+
+════════════════════════════════════════════════════════════════════════════════════════
+  7. FLUTTER CLEAN ARCHITECTURE LAYER FLOW
+════════════════════════════════════════════════════════════════════════════════════════
+
+┌──────────────────┐
+│  PRESENTATION    │  ← User Interaction
+│  - Pages/Screens │
+│  - Widgets       │
+│  - Controllers   │
+└────────┬─────────┘
+         ↓
+┌────────┴─────────┐
+│    DOMAIN        │  ← Business Logic (Pure Dart)
+│  - Entities      │
+│  - UseCases      │
+│  - Repositories  │  (Abstract Interfaces)
+└────────┬─────────┘
+         ↓
+┌────────┴─────────┐
+│      DATA        │  ← External Data Sources
+│  - Models        │
+│  - Repositories  │  (Implementations)
+│  - DataSources   │  (Remote/Local)
+└──────────────────┘
+         ↓
+    [Backend API]
+
+RULE: Presentation → Domain → Data → Backend
+      NO direct API calls from Presentation layer
+
+════════════════════════════════════════════════════════════════════════════════════════
+  8. COMPLETE REQUEST-RESPONSE CYCLE EXAMPLE (END-TO-END)
+════════════════════════════════════════════════════════════════════════════════════════
+
+USER SENDS TEXT MESSAGE: "I feel hopeless and don't want to live anymore"
+
+[1] Flutter UI (ChatPage)
+        ↓
+[2] ChatController.sendMessage(message)
+        ↓
+[3] SendMessageUseCase.execute(message)
+        ↓
+[4] ChatRepository.sendMessage(message) [Interface in Domain]
+        ↓
+[5] ChatRepositoryImpl.sendMessage(message) [Data Layer Implementation]
+        ↓
+[6] RemoteDataSource.sendMessage(message)
+        ↓
+[7] HTTP POST to /api/chat/send-message
+        ↓
+[8] FastAPI ChatController.send_message(request)
+        ↓
+[9] ChatService.process_message(user_id, message_text)
+        ↓
+[10] PARALLEL PROCESSING:
+        ├─ ChatRepository.save_message() → MySQL (chat_messages)
+        ├─ MLIntegrationService.analyze_text() → TextEmotionModel
+        │           ↓
+        │   Returns: {emotion: "sadness", confidence: 0.92}
+        │
+        └─ CrisisDetectionModel.predict()
+                    ↓
+            Keywords: ["hopeless", "don't want to live"]
+            Pattern: High-risk suicide ideation
+                    ↓
+            Risk Score: 95 (CRITICAL)
+                    ↓
+[11] CrisisService.handle_crisis()
+        ├─ Log to crisis_logs table
+        ├─ NotificationService.send_alert(emergency_contacts)
+        └─ Generate crisis response with resources
+                    ↓
+[12] ChatService.build_response()
+        {
+            "message": "I hear you're going through a very difficult time...",
+            "emotion_detected": "sadness",
+            "crisis_level": "critical",
+            "resources": [
+                {"name": "National Suicide Prevention Lifeline", "phone": "988"},
+                {"name": "Crisis Text Line", "text": "HELLO to 741741"}
+            ],
+            "show_breathing_exercise": true,
+            "alert_sent": true
+        }
+                    ↓
+[13] Response sent back through FastAPI
+                    ↓
+[14] ChatRepositoryImpl receives response
+                    ↓
+[15] ChatController updates UI state
+                    ↓
+[16] ChatPage displays:
+        - Bot response message
+        - Crisis support banner (RED)
+        - Emergency contact buttons
+        - Breathing exercise prompt
+        - Emotion indicator (sadness)
+
+════════════════════════════════════════════════════════════════════════════════════════
